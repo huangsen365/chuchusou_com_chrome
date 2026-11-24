@@ -27,6 +27,9 @@
   Claude 的底栏由 React 管，重渲染会把按钮挤到最前，每次检查都放回 Copy 后面），Gemini 在
   `modules/geminiLongArticle.js`（Gemini 常把整篇放进「Markdown」代码块，按钮放代码块头部右上角（没标语言的代码块没有头部，就在框里最上面补一行；框是深底而页面文字是深色，这一行里是自带底色和文字颜色的实心按钮，不靠继承颜色，浅色 / 深色主题都看得见；这一行吸顶，Gemini 滚动区顶部有 72px 内边距而吸顶位置按内容边算，所以 top 取 8px 减去运行时读到的滚动区 padding-top，不写死），经 `articleFromMarkdown` 只拼字符串转换，
   Gemini 页面开着 Trusted Types）。后台来源校验 `trustedArticleSource`：发起页与文章来源须是同一个站点。
+  ChatGPT 把很长的提示词折叠显示（只渲染开头 +「Show more」），这时只凭开头那行模板标题认改写工作流；
+  折叠的消息是一个 `<p>` 里用 `<br>` 分行、文字节点里没有换行符（2026-11 实测），读用户消息要按标签还原分行
+  （`messageText` → `plainTextFrom`），克隆节点的 innerText 会把各行连成一行。
 - **X / 知乎的速答闪电**：共享运行时 `modules/siteFastQaRuntime.js` + 各站适配器（`xTweetFastQa.js` / `zhihuFastQa.js`）。
   点闪电发默认引擎，悬停 0.35 秒弹出 ChatGPT / Gemini / Claude 浮层，选哪家只这一次；「设为默认」写
   `CCSStorageKeys.SITE_FASTQA_ENGINE`。内容脚本 fetch 不到扩展文件（没开 web_accessible_resources），引擎名经后台

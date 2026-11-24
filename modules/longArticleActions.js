@@ -77,7 +77,9 @@
     const clone = root.cloneNode(true);
     clone.querySelectorAll('button, [role="toolbar"], nav, menu, [role="menu"], style, script')
       .forEach((node) => node.remove());
-    return normalizeText(clone.innerText || clone.textContent || '');
+    // 克隆出来的节点不参与排版，innerText 等同 textContent：ChatGPT 用 <br> 或块级元素分的行会连成一行
+    // （2026-11 折叠的长消息就是一个 <p> 里用 <br> 分行，文字节点里没有换行符），所以按标签还原分行。
+    return plainTextFrom(clone);
   }
 
   const REWRITE_PROMPT_HEAD = /^(?:选A并且按照提示词改写：\s*)?# 通用「GPT-4\.5 感」原始素材深度改写提示词(?:\n|$)/u;

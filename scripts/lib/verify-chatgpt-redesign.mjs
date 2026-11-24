@@ -210,6 +210,18 @@ export async function verifyChatgptRedesign(cdp, swCdp) {
     await waitFor(ready, '折叠的选A提示词（只渲染开头 + Show more）没认出改写工作流')
     showMore.remove()
     await waitFor(() => !actions(), '没折叠、只有模板开头的提示词被当成改写工作流')
+    // 2026-11：折叠的长消息改成一个 <p> 里用 <br> 分行，文字节点里没有换行符，一行还会拆成几个 span
+    const brLines = (lines) => '<div class="whitespace-pre-wrap"><div data-markdown-text-tone="user-message"><p data-markdown-han-text="true">' +
+      lines.map((line) => `<span>${line.replace('GPT-4.5', '</span><span>GPT-4.5</span><span>')}</span>`).join('<br>') + '</p></div></div>'
+    const [selectALine, titleLine] = sourcePrompt.split('\n')
+    user.innerHTML = brLines([selectALine, titleLine, '# 一、写作目标', '前面一万字的模板正文……'])
+    assert(!user.textContent.includes('\n') && user.querySelectorAll('br').length === 3, '<br> 分行的夹具不该带换行符')
+    user.append(showMore)
+    await waitFor(ready, '折叠的选A提示词用 <br> 分行（文字里没有换行符）时没认出改写工作流')
+    user.innerHTML = brLines([selectALine, titleLine + '的读后感', '# 一、写作目标', '前面一万字的正文……'])
+    user.append(showMore)
+    await waitFor(() => !actions(), '模板标题后面同一行还有别的字的折叠消息被当成改写工作流')
+    showMore.remove()
     user.textContent = sourcePrompt
     await waitFor(ready, '恢复完整提示词后长文动作未恢复')
     const nextTurn = document.createElement('div')
