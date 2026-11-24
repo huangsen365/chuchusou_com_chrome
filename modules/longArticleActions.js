@@ -16,6 +16,9 @@
   const STYLE_ID = 'ccs-long-article-action-styles';
   const LABEL_CLASS = 'ccs-long-article-action-label';
   const SPINNER_CLASS = 'ccs-long-article-action-spinner';
+  const FLOATING_MARKER = 'data-ccs-long-article-floating';
+  const FLOAT_GAP = 4;
+  const FLOAT_END_MARGIN = 24;
   const STABLE_MS = 800;
   const MIN_BODY_LENGTH = 600;
   const MAX_TITLE_LENGTH = 500;
@@ -41,6 +44,7 @@
   const verifiedAttachments = new WeakMap();
   // 普通回复的动作栏在 assistant 节点外，按消息持有才能正确去重、迁移和清理。
   const actionGroups = new Map();
+  const floatShifts = new WeakMap();
 
   function isSupportedPage() {
     const host = location.hostname.toLowerCase();
@@ -477,6 +481,55 @@
     return article ? { ...candidate, article } : null;
   }
 
+  // 页面隐藏时 requestAnimationFrame 不触发，改用定时器
+  function nextFrame(callback) {
+    if (document.hidden) window.setTimeout(callback, 32);
+    else requestAnimationFrame(callback);
+  }
+
+  // 滚动区里内容真正开始的那条线：滚动区顶部的内边距是留给页面顶栏的，上面盖着一层渐隐遮罩。
+  function scrollContentTop(node) {
+    let scroller = node.parentElement;
+    while (scroller && scroller !== document.documentElement) {
+      const overflowY = getComputedStyle(scroller).overflowY;
+      if (overflowY !== 'visible' && overflowY !== 'clip') break;
+      scroller = scroller.parentElement;
+    }
+    if (!scroller || scroller === document.documentElement) return 0;
+    return scroller.getBoundingClientRect().top + (parseFloat(getComputedStyle(scroller).paddingTop) || 0);
+  }
+
+  function stickyBarFor(actions, block) {
+    for (let node = actions.parentElement; node && node !== block; node = node.parentElement) {
+      if (getComputedStyle(node).position === 'sticky') return node;
+    }
+    return null;
+  }
+
+  // ChatGPT 的 writing block 标题栏会吸顶，但吸在滚动区顶部那段内边距里（2026-11 实测 top:-85px、内边距 84px），
+  // 被页面的渐隐遮罩盖住：按钮点得到，却几乎看不见。标题栏吸住并落在内边距里时，返回按钮组要往下挪多少
+  // 才正好露在内边距外面；标题栏在原位、或文章快滚完时返回 0（按钮留在标题栏里，跟着它离开）。
+  function floatingShiftFor(actions) {
+    const block = actions.closest(WRITING_BLOCK_SELECTOR);
+    const bar = block && stickyBarFor(actions, block);
+    if (!bar?.parentElement) return 0;
+    const barTop = bar.getBoundingClientRect().top;
+    const contentTop = scrollContentTop(block);
+    if (barTop - bar.parentElement.getBoundingClientRect().top <= 1 || barTop >= contentTop) return 0;
+    const rect = actions.getBoundingClientRect();
+    const top = contentTop + FLOAT_GAP;
+    if (block.getBoundingClientRect().bottom - top - rect.height <= FLOAT_END_MARGIN) return 0;
+    return Math.max(0, Math.round(top - (rect.top - (floatShifts.get(actions) || 0))));
+  }
+
+  function updateFloating(actions) {
+    const shift = actions.isConnected ? floatingShiftFor(actions) : 0;
+    if (shift === (floatShifts.get(actions) || 0)) return;
+    floatShifts.set(actions, shift);
+    actions.style.transform = shift ? `translateY(${shift}px)` : '';
+    actions.toggleAttribute(FLOATING_MARKER, shift > 0);
+  }
+
   // 站点接口：responses() 列出回复；inspect(response) 返回 null（不是改写工作流产出的长文），或
   // { streaming, signature, article(), place(actions) }——按钮、状态机与投递对所有站点共用。
   // ChatGPT 的实现在这里，Gemini 的在 modules/geminiLongArticle.js。
@@ -496,8 +549,13 @@
           } else if (!actions.isConnected && candidate.toolbar) {
             candidate.toolbar.appendChild(actions);
           }
+          updateFloating(actions);
         }
       };
+    },
+    // 可选：页面滚动或窗口变化后重新摆放按钮（只有 ChatGPT 需要）
+    reposition() {
+      actionGroups.forEach((actions) => updateFloating(actions));
     }
   };
 
@@ -650,6 +708,14 @@
         border-top-color: currentColor; border-radius: 50%;
         animation: ccs-long-article-spin 720ms linear infinite;
       }
+      [${ACTIONS_MARKER}][${FLOATING_MARKER}] { gap: 8px; flex-wrap: nowrap; }
+      [${FLOATING_MARKER}] .${ACTION_CLASS} {
+        padding: 3px 12px; border-radius: 14px; background: #a8c7fa; color: #062e6f; opacity: 1;
+        box-shadow: 0 1px 4px rgb(0 0 0 / 30%);
+      }
+      [${FLOATING_MARKER}] .${ACTION_CLASS}:hover:not(:disabled) { background: #c2d9fc; }
+      [${FLOATING_MARKER}] .${ACTION_CLASS}:focus-visible { outline-color: #a8c7fa; }
+      [${FLOATING_MARKER}] .${ACTION_CLASS}:disabled { opacity: .7; }
       [${ACTIONS_MARKER}][data-ccs-long-article-state="generating"] .${SPINNER_CLASS},
       [${ACTIONS_MARKER}][data-ccs-long-article-state="settling"] .${SPINNER_CLASS},
       .${ACTION_CLASS}[data-ccs-long-article-busy="true"] .${SPINNER_CLASS} { display: inline-block; }
@@ -767,7 +833,7 @@
       if (scheduled) return;
       scheduled = true;
       // 后台标签页里 requestAnimationFrame 不触发：页面隐藏时改用定时器，保证切回前按钮已重建
-      (document.hidden ? (fn) => setTimeout(fn, 32) : requestAnimationFrame)(() => {
+      nextFrame(() => {
         scheduled = false;
         for (const assistant of actionGroups.keys()) {
           if (!assistant.isConnected) removeActions(assistant);
@@ -775,6 +841,21 @@
         site.responses().forEach((assistant) => consider(site, assistant, schedule));
       });
     };
+    let repositioning = false;
+    const reposition = () => {
+      if (repositioning) return;
+      repositioning = true;
+      nextFrame(() => {
+        repositioning = false;
+        site.reposition();
+      });
+    };
+    if (site.reposition) {
+      // scroll 不冒泡，在 document 上用捕获阶段才收得到内层滚动区的滚动；后台标签页不派发 scroll，切回前台时补一次
+      document.addEventListener('scroll', reposition, { capture: true, passive: true });
+      document.addEventListener('visibilitychange', reposition);
+      window.addEventListener('resize', reposition);
+    }
     const observer = new MutationObserver((mutations) => {
       const onlyOwnStateChanges = mutations.every((mutation) =>
         mutation.target instanceof Element && Boolean(mutation.target.closest(`[${ACTIONS_MARKER}]`))
@@ -804,6 +885,9 @@
     return () => {
       observer.disconnect();
       window.removeEventListener('popstate', schedule);
+      document.removeEventListener('scroll', reposition, { capture: true });
+      document.removeEventListener('visibilitychange', reposition);
+      window.removeEventListener('resize', reposition);
       for (const assistant of actionGroups.keys()) removeActions(assistant);
     };
   }

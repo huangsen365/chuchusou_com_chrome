@@ -132,6 +132,74 @@ export async function verifyChatgptRedesign(cdp, swCdp) {
     await waitFor(() => actions()?.dataset.ccsLongArticleState === 'ready', '新版长文未读取同轮用户工作流或 header 标题')
     assert(actions().querySelectorAll('button').length === 2 && [...actions().querySelectorAll('button')].every((node) => !node.disabled), '新版长文就绪按钮不完整或不可用')
     assert(turn.querySelectorAll('[data-ccs-long-article-actions]').length === 1, '新版长文动作重复注入')
+
+    // 2026-11：标题栏会吸顶，但吸在滚动区顶部留给页面顶栏的内边距里（真实页面上那里盖着渐隐遮罩，
+    // 按钮点得到却看不见）。吸进去以后按钮组要挪到内边距下面，并换成自带底色的实心按钮。
+    const luminance = (color) => {
+      const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
+        const channel = Number(value) / 255
+        return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const contrast = (a, b) => {
+      const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x)
+      return (light + 0.05) / (dark + 0.05)
+    }
+    const main = document.querySelector('main')
+    const header = block.querySelector('header')
+    const editorBox = block.querySelector('.writing-block-editor')
+    const styled = [main, header, block, editorBox]
+    const savedStyles = styled.map((node) => node.getAttribute('style'))
+    main.style.cssText = 'height:320px;overflow-y:scroll;padding:84px 0 400px;box-sizing:border-box'
+    window.scrollTo(0, 0)
+    header.style.cssText = 'position:sticky;top:-85px;z-index:10;display:flex;justify-content:space-between;align-items:center;height:52px;background:#232323;color:#ededed'
+    block.style.cssText = 'position:relative;overflow:clip;background:#232323;color:#ededed'
+    editorBox.style.minHeight = '1400px'
+    const frames = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(resolve, 60))))
+    const scrollBy = async (delta) => { main.scrollTop += delta; await frames() }
+    const contentTop = main.getBoundingClientRect().top + 84
+    const floating = () => actions().hasAttribute('data-ccs-long-article-floating')
+    const buttonBackground = () => getComputedStyle(actions().querySelector('button')).backgroundColor
+    await scrollBy(block.getBoundingClientRect().top - (contentTop + 20))
+    assert(!floating() && !actions().style.transform, '标题栏在原位、看得见时按钮组不该悬浮')
+    const plainBackground = buttonBackground()
+    await scrollBy(300)
+    assert(header.getBoundingClientRect().top < contentTop - 50, '夹具：标题栏应当吸在顶部内边距里')
+    await waitFor(floating, '标题栏吸进顶部内边距后按钮组没有悬浮出来')
+    const pinnedTop = actions().getBoundingClientRect().top
+    assert(Math.abs(pinnedTop - (contentTop + 4)) <= 1, `悬浮的按钮组没有紧贴在内边距下面: ${pinnedTop} / ${contentTop + 4}`)
+    for (const node of actions().querySelectorAll('button')) {
+      const style = getComputedStyle(node)
+      assert(!/rgba\(0, 0, 0, 0\)|transparent/.test(style.backgroundColor) && contrast(style.color, style.backgroundColor) >= 4.5,
+        `悬浮按钮要自带底色、文字看得清: ${style.color} / ${style.backgroundColor}`)
+      const rect = node.getBoundingClientRect()
+      const hit = document.elementFromPoint(rect.left + rect.width / 2, rect.top + rect.height / 2)
+      assert(node.contains(hit), `悬浮按钮被挡住，点不到: ${hit?.tagName}.${hit?.className} @${Math.round(rect.left)},${Math.round(rect.top)} 视口 ${innerWidth}x${innerHeight}`)
+    }
+    await scrollBy(250)
+    assert(floating() && Math.abs(actions().getBoundingClientRect().top - pinnedTop) <= 1, '文章中段继续滚动时悬浮按钮没有停在原处')
+    await scrollBy(block.getBoundingClientRect().bottom - (contentTop + 30))
+    assert(block.getBoundingClientRect().bottom < contentTop + 40, '夹具：应当滚到文章末尾')
+    assert(!floating() && !actions().style.transform, '文章快滚完时按钮组没有回到标题栏')
+    await scrollBy(block.getBoundingClientRect().top - (contentTop + 20))
+    assert(!floating() && !actions().style.transform && buttonBackground() === plainBackground, '滚回文章开头后按钮组没有恢复原样')
+    // 后台标签页不派发 scroll：切回前台（visibilitychange）时要补一次重新摆放
+    await scrollBy(300)
+    await waitFor(floating, '再次滚进文章后按钮组没有悬浮')
+    const swallowScroll = (event) => event.stopImmediatePropagation()
+    window.addEventListener('scroll', swallowScroll, { capture: true })
+    await scrollBy(block.getBoundingClientRect().top - (contentTop + 20))
+    assert(floating(), '夹具：收不到 scroll 事件时悬浮状态应当还没更新')
+    window.removeEventListener('scroll', swallowScroll, { capture: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    await waitFor(() => !floating() && !actions().style.transform, '切回前台后按钮组没有重新摆放')
+    styled.forEach((node, index) => {
+      if (savedStyles[index] === null) node.removeAttribute('style')
+      else node.setAttribute('style', savedStyles[index])
+    })
+    await frames()
+    assert(!floating() && actions().closest('header'), '恢复夹具布局后按钮组状态不对')
   }).toString()})()`, { timeoutMs: 25_000 })
 
   // 点真实扩展按钮并在后台任务边界读取最终文章，验证 header 标题与正文实际进入投递。

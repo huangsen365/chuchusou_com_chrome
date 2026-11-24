@@ -30,6 +30,9 @@
   ChatGPT 把很长的提示词折叠显示（只渲染开头 +「Show more」），这时只凭开头那行模板标题认改写工作流；
   折叠的消息是一个 `<p>` 里用 `<br>` 分行、文字节点里没有换行符（2026-11 实测），读用户消息要按标签还原分行
   （`messageText` → `plainTextFrom`），克隆节点的 innerText 会把各行连成一行。
+  ChatGPT 的 writing block 标题栏会吸顶，但吸在滚动区顶部留给页面顶栏的内边距里（2026-11 实测 top:-85px、
+  内边距 84px），上面盖着页面的渐隐遮罩：按钮点得到却看不见。标题栏吸进去后 `updateFloating` 把按钮组用
+  transform 挪到内边距下面，并换成自带底色的实心按钮；内边距运行时读，文章快滚完时放回标题栏。
 - **X / 知乎的速答闪电**：共享运行时 `modules/siteFastQaRuntime.js` + 各站适配器（`xTweetFastQa.js` / `zhihuFastQa.js`）。
   点闪电发默认引擎，悬停 0.35 秒弹出 ChatGPT / Gemini / Claude 浮层，选哪家只这一次；「设为默认」写
   `CCSStorageKeys.SITE_FASTQA_ENGINE`。内容脚本 fetch 不到扩展文件（没开 web_accessible_resources），引擎名经后台
