@@ -151,14 +151,24 @@
       sameTextIgnoringSpace(match[1], shortBlock) && sameTextIgnoringSpace(match[2], middleBlock);
   }
 
+  // 只有一篇放进了块（Gemini 2026-11 实测：短篇在代码块里，中篇直接写成段落）：这个块必须正好是两篇
+  // 正文之一。整条回复被包进一个块、或正文里只是带了一段代码，都不算。
+  function matchesOneAnswerInABlock(directText, blockTexts) {
+    if (blockTexts.length !== 1 || !blockTexts[0]) return false;
+    const match = answerShapeMatch(directText, COMPACT_RESPONSE_PATTERN);
+    return Boolean(match) &&
+      (sameTextIgnoringSpace(match[1], blockTexts[0]) || sameTextIgnoringSpace(match[2], blockTexts[0]));
+  }
+
   // 站点无关的判定：directText 是整条回复的文字，blockTexts 是回复里独立文本块（ChatGPT 的 writing block、
   // Gemini 的代码块）的正文。完整版 A/B 直接认；紧凑版只在恰好两块且都有内容时认——allowNoBlocks
-  // 时（站点可能把两篇回答直接写成段落）没有块也认；多于两块时只认「草稿在前、收尾完整」这一种。
+  // 时（站点可能把两篇回答直接写成段落）没有块、或只有一篇在块里也认；多于两块时只认「草稿在前、收尾完整」这一种。
   function matchesSelectARewriteText(directText, blockTexts = [], { allowNoBlocks = false } = {}) {
     if (isFullSelectARewriteResponse(directText)) return true;
     const blocksOk = (blockTexts.length === 2 && blockTexts.every(Boolean)) ||
       (allowNoBlocks && blockTexts.length === 0);
     if (blocksOk && isCompactSelectARewriteResponse(directText)) return true;
+    if (allowNoBlocks && matchesOneAnswerInABlock(directText, blockTexts)) return true;
     return matchesFinalAnswerAfterDrafts(directText, blockTexts);
   }
 

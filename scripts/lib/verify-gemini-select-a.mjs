@@ -41,6 +41,10 @@ export function geminiSelectAFixture() {
     `<p>【短篇回答】</p>${plainBlock("这是 Gemini 重写后的短篇回答。")}${betweenFinalAnswers}`,
     `<p>【中篇回答】</p>${plainBlock("这是 Gemini 重写后的中篇第一段。\n\n这是 Gemini 重写后的中篇第二段。")}<p>${choices}</p>`
   ].join("")
+  // 只有短篇放进了代码块，中篇直接写成段落（2026-11 实测 7fa8b16d…）
+  const oneBlock = `<p>【短篇回答】</p>${codeBlock("这是 Gemini 只放进代码块的短篇回答。")}<p>【中篇回答】</p><p>这是直接写成段落的中篇第一段。</p><p>这是直接写成段落的中篇第二段。</p><p>${choices}</p>`
+  // 反例：两篇都是段落，中篇里只是带了一段代码——这个块不是两篇正文之一
+  const strayBlock = `<p>【短篇回答】</p><p>这是写成段落的短篇回答。</p><p>【中篇回答】</p><p>这是写成段落的中篇回答，后面带一段代码。</p>${codeBlock("print(1)")}<p>${choices}</p>`
   return `<!doctype html><meta charset="utf-8"><title>Gemini select-A fixture</title>
     <style>
       body { font: 16px/1.5 system-ui; }
@@ -53,6 +57,8 @@ export function geminiSelectAFixture() {
       ${response("gemini-streaming", fastAnswer.replace('id="gemini-choices"', ""), "true")}
       ${response("gemini-draft-leak", draftLeak())}
       ${response("gemini-draft-noisy", draftLeak("<p>字数统计：76字。</p>"))}
+      ${response("gemini-one-block", oneBlock)}
+      ${response("gemini-stray-block", strayBlock)}
     </main>
     <rich-textarea><div class="ql-editor ql-blank" contenteditable="true" role="textbox" aria-label="Enter a prompt for Gemini"><p><br></p></div></rich-textarea>
     <button class="send-button" type="button" aria-label="Send message">Send</button>
@@ -89,6 +95,14 @@ export async function verifyGeminiSelectA(cdp) {
     assert(!turn('gemini-draft-noisy').querySelector(marker), '收尾不干净的草稿回复不该有选A按钮')
     leaked.remove()
     turn('gemini-draft-noisy').remove()
+    // 只有一篇放进了代码块：这个块正好是短篇正文 → 有按钮；正文里只是带了一段代码 → 没有
+    const oneBlock = turn('gemini-one-block')
+    assert(oneBlock.querySelectorAll('code-block').length === 1 && turn('gemini-stray-block').querySelectorAll('code-block').length === 1, '单块夹具应各有一个代码块')
+    await waitFor(() => oneBlock.querySelector(marker), '只有短篇在代码块里的 Gemini 速答回复没有出现选A按钮')
+    assert(oneBlock.querySelector(marker).previousElementSibling?.tagName === 'COPY-BUTTON' && !oneBlock.querySelector(marker).closest('code-block'), '单块回复的选A按钮位置不对')
+    assert(!turn('gemini-stray-block').querySelector(marker), '正文里只带一段代码的回复不该有选A按钮')
+    oneBlock.remove()
+    turn('gemini-stray-block').remove()
     assert(button().previousElementSibling?.tagName === 'COPY-BUTTON', '选A按钮没有紧跟在整条回复的复制按钮后面')
     assert(!button().closest('code-block'), '选A按钮跑进了代码块')
     assert(!turn('gemini-plain').querySelector(marker), '普通回答不该有选A按钮')

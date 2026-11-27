@@ -132,6 +132,17 @@ async function verifyApi(name, api, hooks) {
   assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, []), `${name}: compact text without blocks accepted by default`)
   assert(api.matchesSelectARewriteText(COMPACT_RESPONSE, [], { allowNoBlocks: true }), `${name}: compact text without blocks rejected under allowNoBlocks`)
   assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, ["只有一块"], { allowNoBlocks: true }), `${name}: compact text with one block accepted`)
+  // 只有一篇放进了块（Gemini 2026-11 实测：短篇在代码块里，中篇直接写成段落）：这个块正好是两篇正文之一才认
+  const shortAnswer = "这是独立 Writing block 中的短篇回答。"
+  const middleAnswer = "这是独立 Writing block 中的中篇回答。"
+  assert(api.matchesSelectARewriteText(COMPACT_RESPONSE, [shortAnswer], { allowNoBlocks: true }), `${name}: only the short answer in a block rejected`)
+  assert(api.matchesSelectARewriteText(COMPACT_RESPONSE, [middleAnswer], { allowNoBlocks: true }), `${name}: only the middle answer in a block rejected`)
+  assert(api.matchesSelectARewriteText(COMPACT_RESPONSE, [`  ${shortAnswer}\n`], { allowNoBlocks: true }), `${name}: single block with extra white space rejected`)
+  assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, [shortAnswer]), `${name}: single block accepted without allowNoBlocks`)
+  assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, [COMPACT_RESPONSE], { allowNoBlocks: true }), `${name}: whole reply inside one block accepted`)
+  assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, [""], { allowNoBlocks: true }), `${name}: empty single block accepted`)
+  assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, [shortAnswer.slice(0, 8)], { allowNoBlocks: true }), `${name}: a block holding part of an answer accepted`)
+  assert(!api.matchesSelectARewriteText(`${COMPACT_RESPONSE}\n额外说明`, [shortAnswer], { allowNoBlocks: true }), `${name}: trailing content with a single block accepted`)
   assert(!api.matchesSelectARewriteText(COMPACT_RESPONSE, ["短篇正文", ""]), `${name}: compact text with an empty block accepted`)
   assert(api.matchesSelectARewriteText(FULL_RESPONSE, []), `${name}: full text must match without blocks`)
   assert(!api.matchesSelectARewriteText(`${COMPACT_RESPONSE}\n额外说明`, twoBlocks, { allowNoBlocks: true }), `${name}: trailing content accepted by text matcher`)
