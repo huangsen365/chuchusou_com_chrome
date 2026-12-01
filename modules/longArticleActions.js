@@ -590,20 +590,23 @@
     return null;
   }
 
-  // ChatGPT 的 writing block 标题栏会吸顶，但吸在滚动区顶部那段内边距里（2026-11 实测 top:-85px、内边距 84px），
-  // 被页面的渐隐遮罩盖住：按钮点得到，却几乎看不见。标题栏吸住并落在内边距里时，返回按钮组要往下挪多少
-  // 才正好露在内边距外面；标题栏在原位、或文章快滚完时返回 0（按钮留在标题栏里，跟着它离开）。
+  // ChatGPT 的 writing block 标题栏会吸顶，吸在滚动区顶部那段内边距附近，内边距上盖着页面的渐隐遮罩
+  // （越往下越淡，到内边距下沿淡完）。吸在哪儿 ChatGPT 改过：2026-11-24 实测 top:-85px，标题栏整条在遮罩
+  // 最浓的地方，按钮点得到却几乎看不见；2026-12-01 实测 top:-33px，标题栏下半露在遮罩外，按钮那一行看得清。
+  // 所以只在按钮组整个落在内边距里时才算被盖住：返回按钮组要往下挪多少才正好露在内边距外面。
+  // 按钮组够得着内边距下沿（看得见）、标题栏在原位、或文章快滚完时返回 0，按钮留在标题栏里，和原生的复制按钮同一行。
   function floatingShiftFor(actions) {
     const block = actions.closest(WRITING_BLOCK_SELECTOR);
     const bar = block && stickyBarFor(actions, block);
     if (!bar?.parentElement) return 0;
-    const barTop = bar.getBoundingClientRect().top;
+    if (bar.getBoundingClientRect().top - bar.parentElement.getBoundingClientRect().top <= 1) return 0;
     const contentTop = scrollContentTop(block);
-    if (barTop - bar.parentElement.getBoundingClientRect().top <= 1 || barTop >= contentTop) return 0;
+    const shifted = floatShifts.get(actions) || 0;
     const rect = actions.getBoundingClientRect();
+    if (rect.bottom - shifted > contentTop) return 0;
     const top = contentTop + FLOAT_GAP;
     if (block.getBoundingClientRect().bottom - top - rect.height <= FLOAT_END_MARGIN) return 0;
-    return Math.max(0, Math.round(top - (rect.top - (floatShifts.get(actions) || 0))));
+    return Math.max(0, Math.round(top - (rect.top - shifted)));
   }
 
   function updateFloating(actions) {

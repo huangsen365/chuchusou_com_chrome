@@ -133,8 +133,8 @@ export async function verifyChatgptRedesign(cdp, swCdp) {
     assert(actions().querySelectorAll('button').length === 2 && [...actions().querySelectorAll('button')].every((node) => !node.disabled), '新版长文就绪按钮不完整或不可用')
     assert(turn.querySelectorAll('[data-ccs-long-article-actions]').length === 1, '新版长文动作重复注入')
 
-    // 2026-11：标题栏会吸顶，但吸在滚动区顶部留给页面顶栏的内边距里（真实页面上那里盖着渐隐遮罩，
-    // 按钮点得到却看不见）。吸进去以后按钮组要挪到内边距下面，并换成自带底色的实心按钮。
+    // 2026-11：标题栏会吸顶，当时整条吸在滚动区顶部留给页面顶栏的内边距里（真实页面上那里盖着渐隐遮罩，
+    // 按钮点得到却看不见）。按钮组整个落在内边距里时要挪到内边距下面，并换成自带底色的实心按钮。
     const luminance = (color) => {
       const [r, g, b] = color.match(/[\d.]+/g).slice(0, 3).map((value) => {
         const channel = Number(value) / 255
@@ -194,6 +194,28 @@ export async function verifyChatgptRedesign(cdp, swCdp) {
     window.removeEventListener('scroll', swallowScroll, { capture: true })
     document.dispatchEvent(new Event('visibilitychange'))
     await waitFor(() => !floating() && !actions().style.transform, '切回前台后按钮组没有重新摆放')
+    // 2026-12：ChatGPT 把标题栏改成吸在内边距下沿附近（top:-33px），按钮那一行露在遮罩外面。
+    // 这时不悬浮：按钮留在标题栏里保持原样，和原生的复制按钮在同一行；标题栏整条回到内边距里才又悬浮。
+    const cluster = actions().parentElement
+    const savedCluster = cluster.getAttribute('style')
+    cluster.style.cssText = 'display:flex;align-items:center;gap:4px'
+    header.style.top = '-33px'
+    await scrollBy(300)
+    assert(Math.abs(header.getBoundingClientRect().top - (contentTop - 33)) <= 1, '夹具：标题栏应当吸在内边距下沿上方 33px')
+    const center = (node) => { const rect = node.getBoundingClientRect(); return (rect.top + rect.bottom) / 2 }
+    const nativeCopy = header.querySelector('button[aria-label="Copy"]')
+    assert(actions().getBoundingClientRect().bottom > contentTop, '夹具：按钮组应当够得着内边距下沿')
+    assert(!floating() && !actions().style.transform && buttonBackground() === plainBackground, '按钮那一行看得见时不该悬浮、不该换成实心按钮')
+    assert(Math.abs(center(nativeCopy) - center(actions())) <= 2, `按钮组和原生复制按钮不在同一行: ${center(nativeCopy)} / ${center(actions())}`)
+    await scrollBy(250)
+    assert(!floating() && Math.abs(center(nativeCopy) - center(actions())) <= 2, '继续滚动后按钮组应当仍在标题栏里、和复制按钮同一行')
+    header.style.top = '-85px'
+    await scrollBy(1)
+    await waitFor(floating, '标题栏整条回到内边距里后按钮组没有重新悬浮')
+    await scrollBy(block.getBoundingClientRect().top - (contentTop + 20))
+    assert(!floating() && !actions().style.transform, '滚回文章开头后按钮组没有恢复原样')
+    if (savedCluster === null) cluster.removeAttribute('style')
+    else cluster.setAttribute('style', savedCluster)
     styled.forEach((node, index) => {
       if (savedStyles[index] === null) node.removeAttribute('style')
       else node.setAttribute('style', savedStyles[index])
