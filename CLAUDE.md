@@ -34,6 +34,10 @@
   ChatGPT 的 writing block 标题栏会吸顶，但吸在滚动区顶部留给页面顶栏的内边距里（2026-11 实测 top:-85px、
   内边距 84px），上面盖着页面的渐隐遮罩：按钮点得到却看不见。标题栏吸进去后 `updateFloating` 把按钮组用
   transform 挪到内边距下面，并换成自带底色的实心按钮；内边距运行时读，文章快滚完时放回标题栏。
+  ChatGPT 追加的文章画布（改写完成后普通追问「再给一篇」产出的）前面不是改写提示词：对话只要走过一次改写流程，
+  之后每个够格的文章画布（writing block，有标题、正文 600 字以上）都在自己的标题栏里放这两个按钮。ChatGPT 只保留
+  屏幕附近的轮次，前面那轮不一定在页面里，所以见到改写来源时把对话 id 记进 `REWRITE_WORKFLOW_CONVERSATIONS`
+  （chrome.storage.local，只有 id 和时间，最多 300 个）。普通 Markdown 回复（没有画布）仍然只认紧跟提示词的那一篇。
 - **X / 知乎的速答闪电**：共享运行时 `modules/siteFastQaRuntime.js` + 各站适配器（`xTweetFastQa.js` / `zhihuFastQa.js`）。
   点闪电发默认引擎，悬停 0.35 秒弹出 ChatGPT / Gemini / Claude 浮层，选哪家只这一次；「设为默认」写
   `CCSStorageKeys.SITE_FASTQA_ENGINE`。内容脚本 fetch 不到扩展文件（没开 web_accessible_resources），引擎名经后台

@@ -412,13 +412,19 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
         throw new Error(label)
       }
       const sourceTurn = document.querySelector('[data-turn-key="turn-long"]')
-      const prompt = sourceTurn.querySelector('[data-user-message-bubble]').textContent
+      const sourceBubble = sourceTurn.querySelector('[data-user-message-bubble]')
+      const prompt = sourceBubble.textContent
       const articleHtml = sourceTurn.querySelector('[data-markdown-text-style="assistant-message"]').innerHTML
       const root = document.createElement('div')
       const originalUrl = location.href
       document.querySelector('main').append(root)
       history.pushState({}, '', '/c/attachment-fixture')
-      const conversationId = 'attachment-fixture'
+      // 夹具里各个「对话」共用同一个页面：主场景那一轮带着改写提示词，会把之后切到的每个对话都记成
+      // 走过改写流程。这一段里先把它换成普通提问，结束时还原。
+      sourceBubble.textContent = '请写一篇普通文章。'
+      // 附件预览那一段单独用一个没走过改写流程的对话：走过的对话里，文章画布凭对话记录就有按钮，
+      // 看不出附件验证本身的效果。
+      const previewConversation = 'attachment-preview-fixture'
       const filename = 'Pasted text(20261101-194310).txt'
       const marker = '[data-ccs-long-article-actions]'
       const card = (name = filename) => {
@@ -471,6 +477,38 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
           !actions.closest('.ProseMirror') && !actions.closest('span.contents')
       }
       try {
+        // 追加的文章画布（2026-12 实测 6b0e74d5…：改写完成后追问「再给一篇新的」，新画布没有按钮）。
+        // 对话走过改写流程 → 后来追加的文章画布也有按钮；没走过的对话没有。
+        const followUser = user('follow-user', '企业情况脱敏，再给一篇新的')
+        const {turn:followTurn, editor:followEditor} = articleTurn('follow', followUser)
+        const followActions = () => followTurn.querySelector(marker)
+        const followReady = () => followActions()?.dataset.ccsLongArticleState === 'ready'
+        history.replaceState({}, '', '/c/follow-fixture')
+        root.append(followTurn)
+        await delay(300)
+        assert(!followActions(), '没走过改写流程的对话里，普通追问的文章画布不该有按钮')
+        const {turn:workflowTurn} = articleTurn('follow-workflow', user('follow-source', prompt))
+        followTurn.before(workflowTurn)
+        await waitFor(followReady, '走过改写流程的对话里，追加的文章画布没有按钮')
+        assert(atCopy(followTurn) && followTurn.querySelectorAll(marker).length === 1, '追加画布的按钮位置或数量不对')
+        assert(workflowTurn.querySelector(marker) && document.querySelectorAll(marker).length >= 2, '改写那一篇自己的按钮不该受影响')
+        // ChatGPT 只保留屏幕附近的轮次：改写那一轮离开页面后，对话已经记下，追加画布的按钮还在
+        workflowTurn.remove()
+        await delay(300)
+        assert(followReady(), '改写那一轮离开页面后，追加画布的按钮不该消失')
+        // 画布里不够一篇文章（短篇 / 中篇那种小画布）：不放按钮
+        const followMarkup = followEditor.innerHTML
+        followEditor.innerHTML = '<h1>短画布</h1><p>只有一句话。</p>'
+        await waitFor(() => !followActions(), '追加的画布里不够一篇文章时不该有按钮')
+        followEditor.innerHTML = followMarkup
+        await waitFor(followReady, '恢复文章后追加画布的按钮没有回来')
+        // 换到另一个没走过改写流程的对话：不沿用上一个对话的记录
+        history.replaceState({}, '', '/c/follow-other-fixture')
+        root.append(document.createTextNode(' '))
+        await waitFor(() => !followActions(), '换到别的对话后沿用了上一个对话的记录')
+        root.replaceChildren()
+        history.replaceState({}, '', '/c/attachment-fixture')
+
         for (const legacy of [false, true]) {
           const id = legacy ? 'attachment-legacy' : 'attachment-modern'
           const source = user(id + '-source', prompt, legacy)
@@ -505,8 +543,14 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
           source.after(extraAttachment)
           await waitFor(ready, id + ': 多个连续纯文本附件阻断了模板来源')
           const ordinary = user(id + '-ordinary', '请根据附件写另一篇普通文章。', legacy)
+          // 来源链本身的规则放到没走过改写流程的对话里看（换路径和插入在同一拍里，中间不给页面检查的机会）
+          history.replaceState({}, '', '/c/' + id + '-unseen-1')
           attachment.before(ordinary)
           await waitFor(() => !actions(), id + ': 越过普通用户消息借用了旧模板')
+          // 回到走过改写流程的对话：同样的结构，画布凭对话记录仍有按钮
+          history.replaceState({}, '', '/c/attachment-fixture')
+          root.append(document.createTextNode(' '))
+          await waitFor(ready, id + ': 走过改写流程的对话里，普通提问后面的文章画布没有按钮')
           ordinary.remove()
           await waitFor(ready, id + ': 移除普通提问后连续附件来源未恢复')
           const barrier = document.createElement('div')
@@ -516,10 +560,12 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
             barrier.setAttribute('data-chatgpt-search-message-ids', id + '-barrier')
           }
           barrier.textContent = '已完成上一轮回答。'
+          history.replaceState({}, '', '/c/' + id + '-unseen-2')
           turn.before(barrier)
           await waitFor(() => !actions(), id + ': 越过其他轮 assistant 借用了旧模板')
           barrier.remove()
           await waitFor(ready, id + ': 恢复邻接请求后动作没有恢复')
+          history.replaceState({}, '', '/c/attachment-fixture')
           // 点击实际扩展入口；后台已替换成记录器，验证无句号正文既能注入 X 也能生成封面。
           actions().querySelector('[data-ccs-long-article-x-draft]').click()
           actions().querySelector('[data-ccs-long-article-cover]').click()
@@ -528,8 +574,9 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
         }
 
         // 单独的附件不能靠文件名授权；只有本消息、本附件的可见预览有完整模板指纹才确认。
+        history.replaceState({}, '', '/c/' + previewConversation)
         const previewUser = user('attachment-preview-user', card())
-        const {turn:previewTurn} = articleTurn('attachment-preview', previewUser)
+        const {turn:previewTurn, editor:previewEditor} = articleTurn('attachment-preview', previewUser)
         root.append(previewTurn)
         const previewActions = () => previewTurn.querySelector(marker)
         await delay(200)
@@ -538,7 +585,7 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
         preview.setAttribute('role', 'tabpanel')
         preview.setAttribute('aria-label', filename)
         preview.setAttribute('data-app-shell-tab-panel-controller', 'right')
-        const tabId = (messageId, name = filename, conversation = conversationId) =>
+        const tabId = (messageId, name = filename, conversation = previewConversation) =>
           'chatgpt-file:' + conversation + ':user:' + messageId + ':0:' + name
         preview.setAttribute('data-tab-id', tabId('different-user'))
         preview.textContent = prompt
@@ -559,8 +606,10 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
         preview.remove()
         await delay(200)
         assert(previewActions()?.dataset.ccsLongArticleState === 'ready', '关闭已验证附件预览后按钮消失')
+        // 这个对话验证过附件、已经记下了；下面几条仍要看附件验证本身，各自换到没记下的对话里
         const duplicateUser = user('attachment-duplicate-user', card())
         const {turn:duplicateTurn} = articleTurn('attachment-duplicate', duplicateUser)
+        history.pushState({}, '', '/c/attachment-duplicate-fixture')
         root.append(duplicateTurn)
         await delay(200)
         assert(!duplicateTurn.querySelector(marker), '同名新附件继承了其他消息的验证缓存')
@@ -568,10 +617,15 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
         history.pushState({}, '', '/c/another-attachment-fixture')
         root.append(document.createTextNode('route changed'))
         await waitFor(() => !previewActions(), 'SPA 切换会话后沿用了旧附件的模板验证缓存')
-        history.pushState({}, '', '/c/attachment-fixture')
+        // 预览绑定的是当前对话才算数：把预览改成属于这个新对话，重新确认
+        preview.setAttribute('data-tab-id', tabId('attachment-preview-user', filename, 'another-attachment-fixture'))
         root.append(preview)
-        await waitFor(() => previewActions()?.dataset.ccsLongArticleState === 'ready', '回到原会话后可见预览未重新确认附件')
+        await waitFor(() => previewActions()?.dataset.ccsLongArticleState === 'ready', '换会话后属于当前会话的可见预览未重新确认附件')
         preview.remove()
+        // 这个对话现在也记下了，文章画布凭对话记录就有按钮，所以用过短的正文区分两条路：
+        // 附件验证还算数 → 按钮在、不可用；验证失效 → 只剩对话记录这条路，正文不够格 → 没有按钮
+        previewEditor.innerHTML = '<h1>正文长度门槛</h1><p>太短的正文</p>'
+        await waitFor(() => previewActions()?.dataset.ccsLongArticleState === 'unavailable', '已验证附件的过短文章应当显示不可用的按钮')
         previewUser.querySelector('[title]').textContent = 'changed.txt'
         previewUser.querySelector('[title]').setAttribute('title', 'changed.txt')
         previewUser.querySelector('button').setAttribute('aria-label', 'changed.txt')
@@ -579,9 +633,14 @@ export async function verifyChatgptAttachmentWorkflow(cdp, swCdp) {
       } finally {
         root.remove()
         history.pushState({}, '', originalUrl)
+        sourceBubble.textContent = prompt
         document.dispatchEvent(new Event('visibilitychange'))
       }
-    }).toString()})()`, {timeoutMs:55_000})
+    }).toString()})()`, {timeoutMs:75_000})
+    const remembered = await evaluate(swCdp, `new Promise((resolve) => chrome.storage.local.get(['ccs_rewrite_workflow_conversations'], (data) => resolve(Object.keys(data.ccs_rewrite_workflow_conversations || {}))))`)
+    if (!remembered.includes('follow-fixture') || remembered.includes('follow-other-fixture')) {
+      throw new Error('走过改写流程的对话没有记进本地存储，或记了不该记的: ' + JSON.stringify(remembered))
+    }
     const calls = await evaluate(swCdp, 'globalThis.__ccsAttachmentActionCalls')
     if (calls.filter((call) => call.action === 'x').length !== 2 ||
         calls.filter((call) => call.action === 'cover').length !== 2 ||

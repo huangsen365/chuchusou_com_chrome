@@ -122,8 +122,13 @@
     return previous && messageRole(previous) === 'user' ? previous : null;
   }
 
+  // 当前对话的 id；新对话还没发出第一条消息时没有
+  function conversationId() {
+    return location.pathname.match(/\/c\/([^/]+)(?:\/|$)/u)?.[1] || '';
+  }
+
   function textAttachments(message) {
-    const conversationId = location.pathname.match(/\/c\/([^/]+)(?:\/|$)/u)?.[1];
+    const conversation = conversationId();
     const ids = (message.getAttribute('data-chatgpt-search-message-ids') || message.getAttribute('data-message-id') || '')
       .split(/\s+/u).filter(Boolean);
     return Array.from(message.querySelectorAll(ATTACHMENT_CARD_SELECTOR)).flatMap((card, index) => {
@@ -132,7 +137,7 @@
       const title = Array.from(card.querySelectorAll('[title]')).find((node) => node.getAttribute('title') === name);
       // 卡片结构、同名标题与类型共同识别文本附件；文件名不能证明它是某一种提示词。
       if (!title || !/\.(?:txt|md)$/iu.test(name)) return [];
-      const previewIds = conversationId ? ids.map((id) => `chatgpt-file:${conversationId}:user:${id}:${index}:${name}`) : [];
+      const previewIds = conversation ? ids.map((id) => `chatgpt-file:${conversation}:user:${id}:${index}:${name}`) : [];
       return [{ card, name, index, previewIds }];
     });
   }
@@ -192,7 +197,7 @@
     WRITING_BLOCK_SELECTOR, WRITING_EDITOR_SELECTOR, WRITING_BLOCK_HEADER_SELECTOR,
     WRITING_BLOCK_COPY_BUTTON_SELECTORS, COMPOSER_SELECTORS, COMPOSER_EXCLUDE_SELECTOR,
     SEND_BUTTON_SELECTOR, STOP_BUTTON_SELECTOR, STOP_CONTROL_SELECTOR, ATTACHMENT_OBSERVED_ATTRIBUTES,
-    textAttachments, attachmentPreviews, userTextWithoutAttachments, messageRole, messages,
+    conversationId, textAttachments, attachmentPreviews, userTextWithoutAttachments, messageRole, messages,
     isCollapsedUserMessage, assistantMessages, assistantMessageFor, turnFor, markdownRoots, markdownFor,
     writingBlocks, previousUserMessage, responseCopyButton, actionAnchor, insertAfterAction
   };

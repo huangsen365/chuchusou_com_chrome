@@ -34,6 +34,7 @@
     // ---- 长文改写 ----
     REWRITE_VARIETY_COUNTER: 'ccs_rewrite_variety_counter', // 每篇形式安排轮换计数
     REWRITE_RECENT_CONCEPTS: 'ccs_rewrite_recent_concepts', // 近期用过的概念（去重记忆）
+    REWRITE_WORKFLOW_CONVERSATIONS: 'ccs_rewrite_workflow_conversations', // 走过改写流程的 ChatGPT 对话 { 对话 id: 时间 }，最多 300 个
 
     // ---- 其它 ----
     PROMPT_LIBRARY: 'ccs_prompt_library',        // popup 提示词库

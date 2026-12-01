@@ -45,6 +45,11 @@
   // 普通回复的动作栏在 assistant 节点外，按消息持有才能正确去重、迁移和清理。
   const actionGroups = new Map();
   const floatShifts = new WeakMap();
+  // 走过改写流程的对话：id → 记下的时间
+  const WORKFLOW_CONVERSATION_LIMIT = 300;
+  const workflowConversations = new Map();
+  let workflowStoreLoaded = false;
+  let workflowStoreDirty = false;
 
   function isSupportedPage() {
     const host = location.hostname.toLowerCase();
@@ -131,6 +136,80 @@
       index -= 1;
     }
     return false;
+  }
+
+  // 追加的文章画布（普通追问「再给一篇」产出的）前面不是改写提示词，只能凭「这个对话走过改写流程」来认。
+  // ChatGPT 只保留屏幕附近的轮次，前面那轮改写提示词不一定还在页面里，所以见过一次就把对话 id 记下来：
+  // chrome.storage.local，只有 id 和时间，不存内容，只留最近 WORKFLOW_CONVERSATION_LIMIT 个。
+  function workflowConversationsKey() {
+    return globalThis.CCSStorageKeys?.REWRITE_WORKFLOW_CONVERSATIONS || '';
+  }
+
+  function mergeWorkflowConversations(stored) {
+    let added = false;
+    if (!stored || typeof stored !== 'object') return added;
+    for (const [id, at] of Object.entries(stored)) {
+      if (!id || !Number.isFinite(at) || workflowConversations.has(id)) continue;
+      workflowConversations.set(id, at);
+      added = true;
+    }
+    return added;
+  }
+
+  function saveWorkflowConversations() {
+    const key = workflowConversationsKey();
+    if (!key) return;
+    // 还没读到已有记录就写，会把别的对话的记录冲掉：先记着，读完再写
+    if (!workflowStoreLoaded) {
+      workflowStoreDirty = true;
+      return;
+    }
+    const recent = Array.from(workflowConversations)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, WORKFLOW_CONVERSATION_LIMIT);
+    try {
+      chrome.storage.local.set({ [key]: Object.fromEntries(recent) }, () => void chrome.runtime.lastError);
+    } catch (_) { /* 扩展重载后的旧页面写不了；内存里的记录够这一页用 */ }
+  }
+
+  function rememberWorkflowConversation() {
+    const id = ChatGptDom.conversationId();
+    if (!id || workflowConversations.has(id)) return;
+    workflowConversations.set(id, Date.now());
+    saveWorkflowConversations();
+  }
+
+  function isWorkflowConversation() {
+    return workflowConversations.has(ChatGptDom.conversationId());
+  }
+
+  // 读出已有记录，并跟上别的标签页新记下的对话；有新记录时重新检查一遍页面
+  function watchWorkflowConversations(schedule) {
+    const key = workflowConversationsKey();
+    if (!key) return () => {};
+    const onChanged = (changes, area) => {
+      if (area === 'local' && changes[key] && mergeWorkflowConversations(changes[key].newValue)) schedule();
+    };
+    try {
+      chrome.storage.local.get([key], (data) => {
+        if (chrome.runtime.lastError) return;
+        const added = mergeWorkflowConversations(data?.[key]);
+        workflowStoreLoaded = true;
+        if (workflowStoreDirty) {
+          workflowStoreDirty = false;
+          saveWorkflowConversations();
+        }
+        if (added) schedule();
+      });
+      chrome.storage.onChanged.addListener(onChanged);
+    } catch (_) {
+      return () => {};
+    }
+    return () => {
+      try {
+        chrome.storage.onChanged.removeListener(onChanged);
+      } catch (_) { /* 同上 */ }
+    };
   }
 
   function isVisible(element) {
@@ -463,8 +542,13 @@
       toolbar = copyButton.closest('[role="toolbar"], [role="group"]');
     }
     if (!copyButton && !toolbar) return null;
-    if (!hasWorkflowSource(assistant)) return null;
+    // 前面就是改写提示词：照旧，并记下这个对话。否则只认「走过改写流程的对话里后来追加的文章画布」：
+    // 得是 writing block，里面得是一篇够格的文章（短篇 / 中篇那种小画布不算）。
+    const fromPrompt = hasWorkflowSource(assistant);
+    if (fromPrompt) rememberWorkflowConversation();
+    else if (!block.matches(WRITING_BLOCK_SELECTOR) || !isWorkflowConversation()) return null;
     const snapshot = extractArticleSnapshot(block);
+    if (!fromPrompt && !validArticle(snapshot)) return null;
     return {
       block,
       copyButton,
@@ -553,6 +637,8 @@
         }
       };
     },
+    // 可选：启动时要盯的外部状态，返回停止函数（ChatGPT：走过改写流程的对话记录）
+    watch: watchWorkflowConversations,
     // 可选：页面滚动或窗口变化后重新摆放按钮（只有 ChatGPT 需要）
     reposition() {
       actionGroups.forEach((actions) => updateFloating(actions));
@@ -841,6 +927,7 @@
         site.responses().forEach((assistant) => consider(site, assistant, schedule));
       });
     };
+    const stopWatching = site.watch ? site.watch(schedule) : () => {};
     let repositioning = false;
     const reposition = () => {
       if (repositioning) return;
@@ -888,6 +975,7 @@
       document.removeEventListener('scroll', reposition, { capture: true });
       document.removeEventListener('visibilitychange', reposition);
       window.removeEventListener('resize', reposition);
+      stopWatching();
       for (const assistant of actionGroups.keys()) removeActions(assistant);
     };
   }
